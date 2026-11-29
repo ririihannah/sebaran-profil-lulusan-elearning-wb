@@ -1,0 +1,12 @@
+# Data mentah berisi data pribadi (NIK, NIP, email, nama): JANGAN diunggah ke GitHub
+data/raw/*
+!data/raw/BACA_SAYA.txt
+*.xlsx.bak
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+Thumbs.db
+# Tabel pemetaan instansi memuat nama unit organisasi rinci (level seksi) yang diketik peserta;
+# dipakai lokal oleh workflow Orange, tidak dibutuhkan dashboard
+data/ref/ref_instansi.xlsx
