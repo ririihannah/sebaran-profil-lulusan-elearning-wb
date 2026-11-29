@@ -1,1 +1,23 @@
+[theme]
+# Tema mengikuti template Pusdiklat Anggaran dan Perbendaharaan 2026: biru #0174BE sebagai warna utama,
+# kuning emas #F0CC53 sebagai aksen (garis pita dan tulisan pada template).
+base = "light"
+primaryColor = "#0174BE"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F3F7FB"
+textColor = "#1F2937"
+linkColor = "#0174BE"
+borderColor = "#D6E4F2"
+dataframeHeaderBackgroundColor = "#EAF2FB"
+baseRadius = "0.6rem"
+font = "sans serif"
+showSidebarBorder = true
+chartCategoricalColors = ["#0174BE", "#00B894", "#E07A2E", "#EE7FAC", "#F2A600", "#008A17"]
+chartSequentialColors = ["#E5EEF8", "#C8DCF0", "#A7C8E8", "#86B9E2", "#6AA8DC", "#559DD6", "#3F8ECF", "#2A82C8", "#0B65A9", "#0A4473"]
 
+[theme.sidebar]
+backgroundColor = "#F3F7FB"
+secondaryBackgroundColor = "#FFFFFF"
+
+[browser]
+gatherUsageStats = false
