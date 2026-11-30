@@ -848,14 +848,6 @@ def catatan_parsial(kode_b: str) -> str:
             else f"data {nama_bulan(kode_b)} mungkin belum lengkap")
 
 
-def catatan_akhir_bulan() -> str:
-    """Penjelasan singkat bila tanggal data jatuh pada hari terakhir bulan yang sedang ditampilkan."""
-    if AKHIR_BULAN and BULAN_AKTIF and BULAN_AKTIF[-1] == BULAN_EKSPOR:
-        return (f" Data per {TANGGAL_EKSPOR}, hari terakhir bulan itu, jadi {nama_bulan(BULAN_EKSPOR)} dihitung "
-                "sebagai bulan penuh.")
-    return ""
-
-
 def ringkas_kelompok(seri: pd.Series, urutan: list, label, nama_kel: str) -> str:
     """Kontribusi kelompok: terbanyak, berikutnya, dan paling sedikit (jumlah sama ditangani)."""
     s = seri[seri > 0]
@@ -888,11 +880,18 @@ def jawab(kode: str, isi: str, ket: str = "", awalan: bool = True):
 def jawaban_p1():
     isi = (f"ada <b>{n} lulusan</b> dari {n_prov} provinsi asal (dari {len(PROV_RESMI)} provinsi), {n_pulau} kelompok "
            f"pulau (dari {N_PULAU_RESMI}), dan {len(jelas)} instansi induk bernama jelas.")
-    pul = df.loc[df["Pulau"] != PULAU_TAK, "Pulau"].value_counts()
-    if len(pul) == 1:
-        isi += f" Seluruhnya dari kelompok pulau {esc(pul.index[0])}."
-    elif len(pul) > 1:
-        isi += " Kelompok pulau terbanyak: " + gabung([f"{esc(k)} {pct_n(v)}" for k, v in pul.head(2).items()]) + "."
+
+    def baris(label, seri):
+        """Satu baris 'Label terbanyak: A x (p%) dan B y (q%).' untuk provinsi, pulau, dan instansi."""
+        seri = seri[seri > 0]
+        if seri.empty:
+            return ""
+        if len(seri) == 1:
+            return f"<br>{label}: seluruhnya dari {esc(seri.index[0])}, {pct_n(seri.iloc[0])}."
+        return f"<br>{label} terbanyak: " + gabung([f"{esc(k)} {pct_n(v)}" for k, v in seri.head(2).items()]) + "."
+    isi += baris("Provinsi", rk_prov.set_index("Provinsi")["Jumlah"])
+    isi += baris("Pulau", df.loc[df["Pulau"] != PULAU_TAK, "Pulau"].value_counts())
+    isi += baris("Instansi", rk_inst.set_index("Instansi_Induk")["Jumlah"])
     jen = df["Jenis_Instansi"].value_counts()
     if len(jen):
         k, v = jen.index[0], int(jen.iloc[0])
@@ -914,7 +913,6 @@ def jawaban_p2():
     if n_belum:
         ket += (f" {n_belum} lulusan belum punya tanggal sertifikat, jadi tidak masuk grafik bulanan, tetapi tetap "
                 "dihitung pada total.")
-    ket += catatan_akhir_bulan()
     if len(kode) == 1:
         awal = "filter bulan hanya memilih" if not rentang_penuh else "data baru mencakup"
         isi = f"{awal} {nama_bulan(kode[0])}: {int(seri.iloc[0])} lulusan"
@@ -987,7 +985,7 @@ def jawaban_p3():
                      d_bt[d_bt["Nama_Instansi_Jelas"] == "Ya"].groupby(["Instansi_Induk", "Bulan_TTD"]).size()])
     ket = ("Sebagian besar angka bulanan per provinsi atau instansi hanya 1–2 lulusan, jadi naik-turunnya mudah "
            "dipengaruhi satu rombongan peserta. " if len(sel) and (sel <= 2).mean() >= 0.5 else "")
-    ket += "Rincian setiap provinsi dan instansi ada pada matriks di bawah." + catatan_akhir_bulan()
+    ket += "Rincian setiap provinsi dan instansi ada pada matriks di bawah."
     jawab("P3", isi, ket, awalan=awalan)
 
 
