@@ -941,21 +941,17 @@ def jawaban_p3():
         jawab("P3", "belum ada lulusan yang sertifikatnya bertanggal, jadi tren bulanan belum dapat dibaca.")
         return
     kode = list(BULAN_AKTIF)
-    awalan = True
-    if len(kode) == 1:
-        awal = "filter bulan hanya memilih" if not rentang_penuh else "data baru mencakup"
-        isi = (f"{awal} {nama_bulan(kode[0])}: {int(prov_aktif.iloc[0])} provinsi asal dan "
-               f"{int(inst_aktif.iloc[0])} instansi induk menghasilkan lulusan.")
-        awalan = False
-    else:
-        # tren bulanan jumlah provinsi asal dan jumlah instansi induk yang menghasilkan lulusan. Deret dilewati bila
-        # filter hanya berisi satu provinsi atau satu instansi (nilainya selalu 0 atau 1).
-        par = kode[-1] if kode[-1] == BULAN_PARSIAL else None
-        deret = [(s, sat) for s, sat, k in [(prov_aktif, "provinsi asal", n_prov), (inst_aktif, "instansi induk", len(jelas))]
-                 if k > 1] or [(inst_aktif, "instansi induk")]
-        kalimat = []
-        for seri, satuan in deret:
-            unit = satuan.split()[0]
+    par = kode[-1] if len(kode) > 1 and kode[-1] == BULAN_PARSIAL else None
+    # dua blok setara, masing-masing satu baris: provinsi asal lalu instansi induk. Setiap blok berisi tren bulanan
+    # jumlah entitas yang menghasilkan lulusan, rata-ratanya per bulan, dan entitas terbanyak. Tren dan rata-rata
+    # dilewati bila filter hanya berisi satu entitas (nilainya selalu 0 atau 1).
+    blok = []
+    for seri, satuan, n_ent, rk, kol, nama_rata, kpi in [
+            (prov_aktif, "provinsi asal", n_prov, rk_prov, "Provinsi", "provinsi", " (KPI 3)"),
+            (inst_aktif, "instansi induk", len(jelas), rk_inst, "Instansi_Induk", "instansi induk", "")]:
+        unit = satuan.split()[0]
+        kal = []
+        if len(kode) > 1 and n_ent > 1:
             lengkap = seri.drop(par) if par else seri
             if len(lengkap) == 1:
                 t = f"lulusan bulan {nama_bulan(lengkap.index[0])} berasal dari {int(lengkap.iloc[0])} {satuan}"
@@ -963,24 +959,29 @@ def jawaban_p3():
                 t = f"jumlah {satuan} yang menghasilkan lulusan {pola(lengkap, unit)}"
             if par:
                 t += f"; {catatan_parsial(par)}: {int(seri[par])} {unit}"
-            kalimat.append(t + ".")
-        isi = " ".join([kalimat[0]] + [kapital(k) for k in kalimat[1:]])
-        isi += (f" Rata-rata <b>{fmt_des(prov_aktif.mean())} provinsi</b> dan {fmt_des(inst_aktif.mean())} instansi "
-                "induk aktif per bulan (KPI 3).")
-    bag = []
-    for rk, kol, label in [(rk_prov, "Provinsi", "provinsi asal"), (rk_inst, "Instansi_Induk", "instansi induk")]:
-        if rk.empty:
-            continue
-        nama, tot = rk.loc[0, kol], int(rk.loc[0, "Jumlah"])
-        teks = (f"{'salah satu ' if int((rk['Jumlah'] == tot).sum()) > 1 else ''}{label} terbanyak adalah {esc(nama)} "
-                f"dengan {tot} lulusan")
-        per_bulan = d_bt.loc[d_bt[kol] == nama, "Bulan_TTD"].value_counts().reindex(kode, fill_value=0)
-        puncak = [k for k, v in per_bulan.items() if v == per_bulan.max()]
-        if len(kode) > 1 and per_bulan.max() >= 2 and len(puncak) <= 2:
-            teks += f", paling banyak pada {gabung([nama_bulan(k) for k in puncak])} ({int(per_bulan.max())})"
-        bag.append(teks)
-    if bag:
-        isi += " " + kapital("; ".join(bag)) + "."
+            kal.append(t + ".")
+            rata = f"{fmt_des(seri.mean())} {nama_rata}"
+            kal.append(f"rata-rata {'<b>' + rata + '</b>' if kpi else rata} aktif per bulan{kpi}.")
+        if not rk.empty:
+            nama, tot = rk.loc[0, kol], int(rk.loc[0, "Jumlah"])
+            t = (f"{'salah satu ' if int((rk['Jumlah'] == tot).sum()) > 1 else ''}{satuan} terbanyak adalah "
+                 f"{esc(nama)} dengan {tot} lulusan")
+            per_bulan = d_bt.loc[d_bt[kol] == nama, "Bulan_TTD"].value_counts().reindex(kode, fill_value=0)
+            puncak = [k for k, v in per_bulan.items() if v == per_bulan.max()]
+            if len(kode) > 1 and per_bulan.max() >= 2 and len(puncak) <= 2:
+                t += f", paling banyak pada {gabung([nama_bulan(k) for k in puncak])} ({int(per_bulan.max())})"
+            kal.append(t + ".")
+        if kal:
+            blok.append(" ".join([kal[0]] + [kapital(k) for k in kal[1:]]))
+    if len(kode) == 1:
+        awal = "filter bulan hanya memilih" if not rentang_penuh else "data baru mencakup"
+        isi = (f"{awal} {nama_bulan(kode[0])}: {int(prov_aktif.iloc[0])} provinsi asal dan "
+               f"{int(inst_aktif.iloc[0])} instansi induk menghasilkan lulusan."
+               + "".join("<br>" + kapital(b) for b in blok))
+        awalan = False
+    else:
+        isi = (blok[0] + "".join("<br>" + kapital(b) for b in blok[1:])) if blok else ""
+        awalan = True
     sel = pd.concat([d_bt[d_bt["Provinsi"] != TIDAK_DIKETAHUI].groupby(["Provinsi", "Bulan_TTD"]).size(),
                      d_bt[d_bt["Nama_Instansi_Jelas"] == "Ya"].groupby(["Instansi_Induk", "Bulan_TTD"]).size()])
     ket = ("Sebagian besar angka bulanan per provinsi atau instansi hanya 1–2 lulusan, jadi naik-turunnya mudah "
