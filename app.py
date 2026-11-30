@@ -19,7 +19,8 @@ Sumber data : data/processed/lulusan_bersih.csv (data mart 10 kolom), keluaran w
 Pembaruan   : cukup unggah lulusan_bersih.csv terbaru ke folder data/processed di GitHub; app.py tidak perlu
               diubah. Semua angka, jawaban, pemeriksaan, dan tanggal data ikut diperbarui.
 Tanggal data: dibaca otomatis dari tanggal unggahan (commit) terakhir file data/processed/lulusan_bersih.csv
-              di GitHub, zona WIB. Bila tidak dapat dibaca, dipakai bulan terakhir pada data.
+              di GitHub, zona WIB. Bila tidak dapat dibaca, dipakai bulan terakhir pada data. Bulan pada tanggal
+              data ditandai belum penuh (*), kecuali tanggal data jatuh pada hari terakhir bulan itu.
 Jawaban     : jawaban P1-P5 di bawah setiap pertanyaan dihitung ulang dari data (dan filter) setiap kali
               halaman dimuat.
 Referensi   : data/ref/ref_instansi.xlsx dipakai di Orange (Unit 6) dan tidak diunggah. Dasar jenis instansi:
@@ -38,6 +39,7 @@ Interaksi   : klik provinsi di peta, batang, atau baris matriks untuk memfilter 
 Penyusun    : Amanah Khairiyah (Pengembang Teknologi Pembelajaran Ahli Muda), November 2026
 """
 import base64
+import calendar
 import hashlib
 import html
 import json
@@ -253,6 +255,11 @@ if _tgl:
 else:
     BULAN_EKSPOR = SEMUA_BULAN[-1]
     TANGGAL_EKSPOR = f"{BULAN_PANJANG[BULAN_EKSPOR[5:7]]} {BULAN_EKSPOR[:4]}"
+# Bulan data belum penuh bila tanggal data jatuh sebelum hari terakhir bulan itu. Data per hari terakhir bulan
+# (misalnya 30 November) dihitung sebagai bulan penuh. Bila tanggal tidak terbaca, bulan terakhir dianggap mungkin
+# belum lengkap.
+AKHIR_BULAN = bool(_tgl) and int(_tgl[8:10]) == calendar.monthrange(int(_tgl[:4]), int(_tgl[5:7]))[1]
+BULAN_PARSIAL = None if AKHIR_BULAN else BULAN_EKSPOR
 
 
 def _batas_geo(geo: dict) -> dict:
@@ -287,7 +294,7 @@ def label_bulan(kode: str) -> str:
     if not kode[:4].isdigit():
         return kode
     teks = f"{BULAN[kode[5:7]]} {kode[:4]}"
-    return teks + "*" if kode == BULAN_EKSPOR else teks
+    return teks + "*" if kode == BULAN_PARSIAL else teks
 
 
 def periode(bulan: list) -> str:
@@ -482,8 +489,10 @@ def tabel_provinsi(data):
     return t.reset_index(drop=True)[["Provinsi", "Pulau", "Jumlah", "Persen", "Label"]]
 
 
-def matriks(data, kolom, baris):
-    """Matriks kolom (provinsi/instansi) x bulan TTD dalam format panjang, ditambah kolom Belum ada tanggal."""
+def matriks(data, kolom, baris, nama_jumlah):
+    """Matriks kolom (provinsi/instansi) x bulan TTD dalam format panjang, ditambah kolom Belum ada tanggal.
+    Dua baris ringkasan di bawah dihitung dari seluruh data pada filter, bukan hanya baris yang ditampilkan:
+    total lulusan per bulan dan jumlah provinsi/instansi yang menghasilkan minimal 1 lulusan pada bulan itu."""
     kolom_bulan = BULAN_AKTIF + ([BELUM] if (data["Bulan_TTD"] == BELUM).any() else [])
     ct = pd.crosstab(data[kolom], data["Bulan_TTD"]).reindex(index=baris, columns=kolom_bulan, fill_value=0)
     ct.index.name = kolom
@@ -492,7 +501,24 @@ def matriks(data, kolom, baris):
     p["Bulan"] = p["Kode"].map(label_bulan)
     p["Baris"] = p[kolom] + " (" + p[kolom].map(tot).astype(str) + ")"
     p["Kelas"] = p["Jumlah"].map(kelas_sel)
-    return ct, p, [f"{b} ({tot[b]})" for b in baris], [label_bulan(b) for b in kolom_bulan]
+    # baris ringkasan: total lulusan dan jumlah provinsi/instansi aktif per bulan
+    sah = data[data[kolom] != TIDAK_DIKETAHUI]
+    total = data["Bulan_TTD"].value_counts().reindex(kolom_bulan, fill_value=0)
+    aktif_bln = sah.groupby("Bulan_TTD")[kolom].nunique().reindex(kolom_bulan, fill_value=0)
+    lbl_total, lbl_aktif = f"Total lulusan ({int(total.sum())})", f"{nama_jumlah} ({sah[kolom].nunique()})"
+    ringkas = pd.DataFrame(
+        [{"Baris": lbl_total, "Kode": k, "Jumlah": int(total[k]), "Arti": "Total lulusan pada bulan ini"}
+         for k in kolom_bulan]
+        + [{"Baris": lbl_aktif, "Kode": k, "Jumlah": int(aktif_bln[k]),
+            "Arti": f"{nama_jumlah} yang menghasilkan minimal 1 lulusan"} for k in kolom_bulan])
+    ringkas["Bulan"] = ringkas["Kode"].map(label_bulan)
+    urut = [f"{b} ({tot[b]})" for b in baris] + [lbl_total, lbl_aktif]
+    tabel = ct.rename(columns=label_bulan).assign(Total=tot).reset_index()
+    tabel = pd.concat([tabel, pd.DataFrame(
+        [{kolom: "Total lulusan", **{label_bulan(k): int(total[k]) for k in kolom_bulan}, "Total": int(total.sum())},
+         {kolom: nama_jumlah, **{label_bulan(k): int(aktif_bln[k]) for k in kolom_bulan},
+          "Total": int(sah[kolom].nunique())}])], ignore_index=True)
+    return p, ringkas, urut, [label_bulan(b) for b in kolom_bulan], tabel
 
 
 # ------------------------------------------------------------------ helper grafik
@@ -612,12 +638,15 @@ def peta_provinsi(tp):
         type="mercator", fit=BATAS_PETA, extent={"expr": "[[8, 8], [width - 8, height - 8]]"}).properties(height=380)
 
 
-def grafik_matriks(p, kolom, urut_baris, x_dom, pilih):
+def grafik_matriks(p, kolom, urut_baris, x_dom, pilih, ringkas=None):
+    ada_ringkas = ringkas is not None and len(ringkas) > 0
+    tebal = json.dumps(urut_baris[-2:] if ada_ringkas else [])     # label baris ringkasan dicetak tebal
     rect = alt.Chart(p).mark_rect(stroke="white", strokeWidth=2, cornerRadius=3, cursor="pointer").encode(
         x=alt.X("Bulan:N", sort=x_dom, title=None, axis=alt.Axis(orient="top", labelAngle=0, labelColor=TEKS,
                                                                  labelLimit=160, domain=False, ticks=False)),
-        y=alt.Y("Baris:N", sort=urut_baris, title=None, axis=alt.Axis(labelLimit=330, labelColor=TEKS, domain=False,
-                                                                       ticks=False)),
+        y=alt.Y("Baris:N", sort=urut_baris, title=None, axis=alt.Axis(
+            labelLimit=330, labelColor=TEKS, domain=False, ticks=False,
+            labelFontWeight=alt.ExprRef(expr=f"indexof({tebal}, datum.value) >= 0 ? 'bold' : 'normal'"))),
         color=alt.Color("Kelas:N", scale=alt.Scale(domain=KELAS_SEL, range=WARNA_SEL),
                         legend=alt.Legend(title="Jumlah lulusan per sel", orient="bottom", direction="horizontal",
                                           labelColor=TEKS, titleColor=TEKS)),
@@ -629,7 +658,14 @@ def grafik_matriks(p, kolom, urut_baris, x_dom, pilih):
                                                                             if teks_kontras(w) == "#FFFFFF"]),
                             alt.value("#FFFFFF"), alt.value(TEKS))
     ).add_params(alt.selection_point(name=pilih + "_t", fields=[kolom], on="click"))
-    return (rect + angka).properties(height=alt.Step(26))
+    lapis = [rect, angka]
+    if ada_ringkas:
+        # baris ringkasan: latar emas muda dan angka tebal, tidak ikut klik-untuk-memfilter
+        dasar = alt.Chart(ringkas).encode(x=alt.X("Bulan:N", sort=x_dom), y=alt.Y("Baris:N", sort=urut_baris))
+        lapis += [dasar.mark_rect(color="#FBF1CF", stroke="white", strokeWidth=2, cornerRadius=3).encode(
+                      tooltip=[alt.Tooltip("Arti:N", title="Baris"), "Bulan:N", "Jumlah:Q"]),
+                  dasar.mark_text(fontSize=12, fontWeight="bold", color=TEKS).encode(text="Jumlah:Q")]
+    return alt.layer(*lapis).properties(height=alt.Step(26))
 
 
 def garis_top5(data, kolom, nama, judul_legenda):
@@ -729,8 +765,9 @@ KPI = [
      "instansi induk bernama jelas. Arah yang diharapkan: naik."),
     ("KPI 2", "Rata-rata lulusan per bulan · P2", fmt_des(rata_bulan),
      f"puncak {puncak['Bulan'].rstrip('*')}: {int(puncak['Jumlah'])} lulusan" if puncak is not None else "-",
-     "Lulusan bertanggal ÷ jumlah bulan pada rentang terpilih. Bulan terakhir hanya sampai tanggal data. Arah yang "
-     "diharapkan: naik dan stabil."),
+     "Lulusan bertanggal ÷ jumlah bulan pada rentang terpilih. "
+     + ("Bulan terakhir hanya sampai tanggal data. " if BULAN_PARSIAL in SEMUA_BULAN else "")
+     + "Arah yang diharapkan: naik dan stabil."),
     ("KPI 3", "Provinsi aktif per bulan · P3", fmt_des(prov_aktif.mean()) if len(prov_aktif) else "-",
      f"instansi induk aktif {fmt_des(inst_aktif.mean()) if len(inst_aktif) else '-'} per bulan",
      "Rata-rata jumlah provinsi asal (dan instansi induk) yang menghasilkan minimal 1 lulusan dalam sebulan. Arah yang "
@@ -792,7 +829,10 @@ def pola(seri: pd.Series, satuan: str) -> str:
     turun = all(a >= b for a, b in zip(nilai[p1:-1], nilai[p1 + 1:]))
     datar = all(v == tinggi for v in nilai[p0:p1 + 1])
     awal = f"{nilai[0]} {satuan} pada {nama_bulan(kode[0])}"
-    akhir = f"{nilai[-1]} pada {nama_bulan(kode[-1])}"
+    ekor = list(zip(kode[p1 + 1:], nilai[p1 + 1:]))          # bulan-bulan sesudah puncak
+    # sesudah puncak: sebut setiap bulan bila paling banyak 3 bulan, misalnya "48 pada Oktober dan 32 pada November"
+    akhir = (gabung([f"{v} pada {nama_bulan(k)}" for k, v in ekor]) if 0 < len(ekor) <= 3
+             else f"{nilai[-1]} pada {nama_bulan(kode[-1])}")
     if naik and turun and datar:
         if p0 == 0:
             return f"turun dari {tinggi} {satuan} pada {puncak} menjadi {akhir}"
@@ -806,6 +846,14 @@ def pola(seri: pd.Series, satuan: str) -> str:
 def catatan_parsial(kode_b: str) -> str:
     return (f"{nama_bulan(kode_b)} baru tercatat sampai {TANGGAL_EKSPOR}" if TANGGAL_PASTI
             else f"data {nama_bulan(kode_b)} mungkin belum lengkap")
+
+
+def catatan_akhir_bulan() -> str:
+    """Penjelasan singkat bila tanggal data jatuh pada hari terakhir bulan yang sedang ditampilkan."""
+    if AKHIR_BULAN and BULAN_AKTIF and BULAN_AKTIF[-1] == BULAN_EKSPOR:
+        return (f" Data per {TANGGAL_EKSPOR}, hari terakhir bulan itu, jadi {nama_bulan(BULAN_EKSPOR)} dihitung "
+                "sebagai bulan penuh.")
+    return ""
 
 
 def ringkas_kelompok(seri: pd.Series, urutan: list, label, nama_kel: str) -> str:
@@ -866,15 +914,16 @@ def jawaban_p2():
     if n_belum:
         ket += (f" {n_belum} lulusan belum punya tanggal sertifikat, jadi tidak masuk grafik bulanan, tetapi tetap "
                 "dihitung pada total.")
+    ket += catatan_akhir_bulan()
     if len(kode) == 1:
         awal = "filter bulan hanya memilih" if not rentang_penuh else "data baru mencakup"
         isi = f"{awal} {nama_bulan(kode[0])}: {int(seri.iloc[0])} lulusan"
-        isi += (f" ({catatan_parsial(kode[0])})." if kode[0] == BULAN_EKSPOR else ".")
+        isi += (f" ({catatan_parsial(kode[0])})." if kode[0] == BULAN_PARSIAL else ".")
         if not rentang_penuh:
             isi += " Hapus filter bulan untuk melihat tren semua bulan."
         jawab("P2", isi, ket, awalan=False)
         return
-    par = kode[-1] if kode[-1] == BULAN_EKSPOR else None
+    par = kode[-1] if kode[-1] == BULAN_PARSIAL else None
     lengkap = seri.drop(par) if par else seri
     if len(lengkap) == 1:
         isi = f"{nama_bulan(lengkap.index[0])} tercatat {int(lengkap.iloc[0])} lulusan."
@@ -901,17 +950,24 @@ def jawaban_p3():
                f"{int(inst_aktif.iloc[0])} instansi induk menghasilkan lulusan.")
         awalan = False
     else:
-        # sebaran per bulan: jumlah provinsi aktif; bila filter hanya berisi satu provinsi, jumlah instansi aktif
-        seri, satuan = (prov_aktif, "provinsi asal") if n_prov > 1 else (inst_aktif, "instansi induk")
-        par = kode[-1] if kode[-1] == BULAN_EKSPOR else None
-        lengkap = seri.drop(par) if par else seri
-        if len(lengkap) == 1:
-            isi = f"lulusan bulan {nama_bulan(lengkap.index[0])} berasal dari {int(lengkap.iloc[0])} {satuan}"
-        else:
-            isi = f"jumlah {satuan} yang menghasilkan lulusan {pola(lengkap, satuan.split()[0])}"
-        if par:
-            isi += f"; {catatan_parsial(par)}: {int(seri[par])} {satuan.split()[0]}"
-        isi += (f". Rata-rata <b>{fmt_des(prov_aktif.mean())} provinsi</b> dan {fmt_des(inst_aktif.mean())} instansi "
+        # tren bulanan jumlah provinsi asal dan jumlah instansi induk yang menghasilkan lulusan. Deret dilewati bila
+        # filter hanya berisi satu provinsi atau satu instansi (nilainya selalu 0 atau 1).
+        par = kode[-1] if kode[-1] == BULAN_PARSIAL else None
+        deret = [(s, sat) for s, sat, k in [(prov_aktif, "provinsi asal", n_prov), (inst_aktif, "instansi induk", len(jelas))]
+                 if k > 1] or [(inst_aktif, "instansi induk")]
+        kalimat = []
+        for seri, satuan in deret:
+            unit = satuan.split()[0]
+            lengkap = seri.drop(par) if par else seri
+            if len(lengkap) == 1:
+                t = f"lulusan bulan {nama_bulan(lengkap.index[0])} berasal dari {int(lengkap.iloc[0])} {satuan}"
+            else:
+                t = f"jumlah {satuan} yang menghasilkan lulusan {pola(lengkap, unit)}"
+            if par:
+                t += f"; {catatan_parsial(par)}: {int(seri[par])} {unit}"
+            kalimat.append(t + ".")
+        isi = " ".join([kalimat[0]] + [kapital(k) for k in kalimat[1:]])
+        isi += (f" Rata-rata <b>{fmt_des(prov_aktif.mean())} provinsi</b> dan {fmt_des(inst_aktif.mean())} instansi "
                 "induk aktif per bulan (KPI 3).")
     bag = []
     for rk, kol, label in [(rk_prov, "Provinsi", "provinsi asal"), (rk_inst, "Instansi_Induk", "instansi induk")]:
@@ -931,21 +987,24 @@ def jawaban_p3():
                      d_bt[d_bt["Nama_Instansi_Jelas"] == "Ya"].groupby(["Instansi_Induk", "Bulan_TTD"]).size()])
     ket = ("Sebagian besar angka bulanan per provinsi atau instansi hanya 1–2 lulusan, jadi naik-turunnya mudah "
            "dipengaruhi satu rombongan peserta. " if len(sel) and (sel <= 2).mean() >= 0.5 else "")
-    ket += "Rincian setiap provinsi dan instansi ada pada matriks di bawah."
+    ket += "Rincian setiap provinsi dan instansi ada pada matriks di bawah." + catatan_akhir_bulan()
     jawab("P3", isi, ket, awalan=awalan)
 
 
 def jawaban_p4():
     bag, ket = [], []
-    for rk, kol, label, porsi, kpi in [(rk_prov, "Provinsi", "provinsi asal", porsi_top5_prov, " (KPI 4)"),
+    for rk, kol, label, porsi, kpi in [(rk_prov, "Provinsi", "provinsi asal", porsi_top5_prov, " (nilai KPI 4)"),
                                        (rk_inst, "Instansi_Induk", "instansi induk", porsi_top5_inst, "")]:
         if rk.empty:
             continue
-        daftar = " · ".join(f"{int(r.Peringkat)}. {esc(getattr(r, kol))}: {int(r.Jumlah)}"
-                            for r in rk.head(5).itertuples())
+        top = rk.head(5)
+        daftar = " · ".join(f"{int(r.Peringkat)}. {esc(getattr(r, kol))} {int(r.Jumlah)} lulusan"
+                            for r in top.itertuples())
         judul = f"top 5 {label}" if len(rk) >= 5 else f"hanya ada {len(rk)} {label}"
-        bersama = "Bersama-sama" if len(rk) > 1 else "Porsinya"
-        bag.append(f"{judul}: {daftar}. {bersama} <b>{fmt_pct(porsi)}</b> dari seluruh lulusan{kpi}.")
+        subjek = {1: f"{label} ini", 2: f"kedua {label} ini", 3: f"ketiga {label} ini", 4: f"keempat {label} ini",
+                  5: f"kelima {label} ini"}[len(top)]
+        bag.append(f"{judul}: {daftar}. {kapital(subjek)} menyumbang {int(top['Jumlah'].sum())} dari {n} lulusan, "
+                   f"atau <b>{fmt_pct(porsi)}</b>{kpi}.")
         if len(rk) > 5 and rk.loc[4, "Jumlah"] == rk.loc[5, "Jumlah"]:
             k = int((rk["Jumlah"] == rk.loc[4, "Jumlah"]).sum())
             ket.append(f"Peringkat 5 {label} seri: {k} entri sama-sama {int(rk.loc[4, 'Jumlah'])} lulusan; urutan "
@@ -1098,27 +1157,30 @@ with tab[2]:
         semua_p = st.toggle(f"Tampilkan semua provinsi asal ({len(rk_prov)})", value=False, key="semua_provinsi")
         baris_prov_all = rk_prov["Provinsi"].tolist()
         baris_prov = baris_prov_all if semua_p else baris_prov_all[:15]
-        ct_p, mp, urut_p, xdom_p = matriks(df, "Provinsi", baris_prov)
-        tampil(grafik_matriks(mp, "Provinsi", urut_p, xdom_p, "klik_mprov"),
-               ct_p.rename(columns=lambda c: label_bulan(c)).assign(Total=ct_p.sum(axis=1)).reset_index(),
+        mp, rp, urut_p, xdom_p, tab_p = matriks(df, "Provinsi", baris_prov, "Jumlah provinsi asal")
+        tampil(grafik_matriks(mp, "Provinsi", urut_p, xdom_p, "klik_mprov", rp), tab_p,
                "Lihat tabel provinsi × bulan", klik=("g_mprov", "f_prov", "Provinsi", ["klik_mprov", "klik_mprov_t"]))
-        if not semua_p and len(rk_prov) > 15:
-            st.caption(f"Ditampilkan 15 provinsi asal dengan lulusan terbanyak dari {len(rk_prov)}; aktifkan sakelar di "
-                       "atas untuk melihat semuanya.")
+        st.caption("Dua baris terbawah (latar emas) dihitung dari semua provinsi pada filter: total lulusan per bulan dan "
+                   "jumlah provinsi asal yang menghasilkan minimal 1 lulusan pada bulan itu (dasar KPI 3)."
+                   + (f" Ditampilkan 15 provinsi asal dengan lulusan terbanyak dari {len(rk_prov)}; aktifkan sakelar di "
+                      "atas untuk melihat semuanya." if not semua_p and len(rk_prov) > 15 else ""))
         st.subheader("Tren 5 provinsi asal teratas")
         tampil(garis_top5(df, "Provinsi", baris_prov_all[:5], "Provinsi (urut peringkat)"))
 
         st.subheader("Matriks instansi induk × bulan (jumlah lulusan)")
         semua = st.toggle(f"Tampilkan semua instansi induk ({len(rk_inst)})", value=False, key="semua_instansi")
         baris_inst = rk_inst["Instansi_Induk"].tolist() if semua else rk_inst["Instansi_Induk"].head(15).tolist()
-        ct_i, mi, urut_i, xdom_i = matriks(df[df["Nama_Instansi_Jelas"] == "Ya"], "Instansi_Induk", baris_inst)
-        tampil(grafik_matriks(mi, "Instansi_Induk", urut_i, xdom_i, "klik_minst"),
-               ct_i.rename(columns=lambda c: label_bulan(c)).assign(Total=ct_i.sum(axis=1)).reset_index(),
+        mi, ri, urut_i, xdom_i, tab_i = matriks(df[df["Nama_Instansi_Jelas"] == "Ya"], "Instansi_Induk", baris_inst,
+                                                "Jumlah instansi induk")
+        tampil(grafik_matriks(mi, "Instansi_Induk", urut_i, xdom_i, "klik_minst", ri), tab_i,
                "Lihat tabel instansi induk × bulan",
                klik=("g_minst", "f_instansi", "Instansi_Induk", ["klik_minst", "klik_minst_t"]))
-        if not semua and len(rk_inst) > 15:
-            st.caption(f"Ditampilkan 15 instansi induk dengan lulusan terbanyak dari {len(rk_inst)}; aktifkan sakelar di "
-                       "atas untuk melihat semuanya.")
+        n_tanpa = int((df["Nama_Instansi_Jelas"] != "Ya").sum())
+        st.caption("Dua baris terbawah (latar emas) dihitung dari semua instansi induk bernama jelas pada filter: total "
+                   "lulusan per bulan dan jumlah instansi induk yang menghasilkan minimal 1 lulusan pada bulan itu."
+                   + (f" {n_tanpa} lulusan yang nama instansinya tidak jelas tidak masuk matriks ini." if n_tanpa else "")
+                   + (f" Ditampilkan 15 instansi induk dengan lulusan terbanyak dari {len(rk_inst)}; aktifkan sakelar di "
+                      "atas untuk melihat semuanya." if not semua and len(rk_inst) > 15 else ""))
         st.subheader("Tren 5 instansi induk teratas")
         tampil(garis_top5(df, "Instansi_Induk", rk_inst["Instansi_Induk"].head(5).tolist(), "Instansi induk (urut peringkat)"))
         st.markdown("<span class='catatan'>Klik baris matriks untuk memfilter dashboard ke provinsi atau instansi itu; "
