@@ -1153,16 +1153,21 @@ with tab[2]:
         st.info("Tidak ada lulusan bertanggal pada filter ini.")
     else:
         st.subheader("Matriks provinsi asal × bulan (jumlah lulusan)")
-        semua_p = st.toggle(f"Tampilkan semua provinsi asal ({len(rk_prov)})", value=False, key="semua_provinsi")
+        semua_p = st.toggle(f"Tampilkan semua {len(PROV_RESMI)} provinsi (Kepmendagri), termasuk yang belum punya lulusan",
+                            value=True, key="semua_provinsi")
         baris_prov_all = rk_prov["Provinsi"].tolist()
-        baris_prov = baris_prov_all if semua_p else baris_prov_all[:15]
+        # provinsi resmi tanpa lulusan pada filter ini: tampil di bawah (bernilai 0), urut alfabetis
+        nol_prov = sorted(p for p in PROV_RESMI if p not in set(baris_prov_all))
+        baris_prov = baris_prov_all + nol_prov if semua_p else baris_prov_all[:15]
         mp, rp, urut_p, xdom_p, tab_p = matriks(df, "Provinsi", baris_prov, "Jumlah provinsi asal")
         tampil(grafik_matriks(mp, "Provinsi", urut_p, xdom_p, "klik_mprov", rp), tab_p,
                "Lihat tabel provinsi × bulan", klik=("g_mprov", "f_prov", "Provinsi", ["klik_mprov", "klik_mprov_t"]))
         st.caption("Dua baris terbawah (latar emas) dihitung dari semua provinsi pada filter: total lulusan per bulan dan "
                    "jumlah provinsi asal yang menghasilkan minimal 1 lulusan pada bulan itu (dasar KPI 3)."
+                   + (f" Belum ada lulusan pada filter ini ({len(nol_prov)} provinsi, baris bernilai 0): "
+                      f"{', '.join(nol_prov)}." if semua_p and nol_prov else "")
                    + (f" Ditampilkan 15 provinsi asal dengan lulusan terbanyak dari {len(rk_prov)}; aktifkan sakelar di "
-                      "atas untuk melihat semuanya." if not semua_p and len(rk_prov) > 15 else ""))
+                      "atas untuk melihat semua provinsi." if not semua_p and len(rk_prov) > 15 else ""))
         st.subheader("Tren 5 provinsi asal teratas")
         tampil(garis_top5(df, "Provinsi", baris_prov_all[:5], "Provinsi (urut peringkat)"))
 
